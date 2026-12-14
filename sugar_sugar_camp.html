@@ -2198,6 +2198,9 @@ const OWNER_CAGES=[
 // SYNC
 // ============================
 let syncT=null;
+// ★ นับจำนวนครั้งที่ผู้ใช้แก้ไขการจอง — ใช้กัน pull/push ที่ยิงออกไป "ก่อน" การแก้ไข
+//   แล้วตอบกลับมา "หลัง" การแก้ไข ไม่ให้เอาข้อมูลเก่าจาก Sheet มาทับการจองที่เพิ่งบันทึก
+let EDIT_VER=0;
 
 // ── delta sync helpers ──────────────────────────────
 // ลายนิ้วมือของ booking — เทียบกับ baseline เพื่อหารายการที่เปลี่ยนจริง
@@ -2345,10 +2348,14 @@ async function pushNow(retries){
   if(!S.syncUrl) return false;
   const max = (typeof retries==='number') ? retries : 3;
   for(let attempt=1; attempt<=max; attempt++){
+    const ver0=EDIT_VER;
     try{
       const d = await pushOnce();
       const now=Date.now(); localStorage.setItem(LS_T,String(now));
-      S.syncSt='synced'; S.lastSync=now; S.syncErr=''; S.dirty=false; saveDirty();
+      // ★ ถ้าระหว่างรอ server มีการแก้ไขใหม่ → ยังมีของค้าง ห้ามเคลียร์ dirty
+      const editedMeanwhile = EDIT_VER!==ver0;
+      S.syncSt=editedMeanwhile?'syncing':'synced'; S.lastSync=now; S.syncErr='';
+      if(!editedMeanwhile){ S.dirty=false; saveDirty(); }
       updateSyncBadge();
       const mismatch = d && !d.noop && typeof d.total==='number' && d.total!==S.bookings.length;
       if(mismatch){
@@ -2376,6 +2383,7 @@ async function pushNow(retries){
 
 function autoSync(){
   if(!S.syncUrl)return;
+  EDIT_VER++;
   S.dirty=true; saveDirty();          // มีของค้างที่ต้อง push ก่อน pull เสมอ
   if(syncT)clearTimeout(syncT);
   S.syncSt='syncing'; updateSyncBadge();
@@ -2434,7 +2442,16 @@ async function pullCloud(silent){
     // silent pull ส่ง rev ไปด้วย — ถ้า Sheet ไม่เปลี่ยน server ตอบสั้นๆ ไม่ต้องส่งข้อมูลทั้งก้อน
     // (กดดึงเองไม่ส่ง rev — ผู้ใช้ตั้งใจโหลดใหม่ทั้งหมด)
     const revParam = (silent && S.pullRev) ? '&rev='+encodeURIComponent(S.pullRev) : '';
+    const ver0=EDIT_VER;
     const d=await callAppsScript('pull', null, revParam);
+    // ★ กันการจองหาย: ระหว่างรอ Sheet ตอบ ผู้ใช้บันทึก/แก้/ลบการจอง → ข้อมูลที่ได้มาเก่ากว่าในเครื่อง
+    //   ห้ามเอามาทับ (เดิมทับแล้วเคลียร์ dirty → การจองใหม่หายทั้งในเครื่องและไม่ถูกส่งขึ้น Sheet)
+    //   ทิ้งผลรอบนี้ ให้ push ที่รออยู่ส่งขึ้นไปก่อน แล้วค่อย pull ใหม่ทีหลัง
+    if(EDIT_VER!==ver0 || S.dirty){
+      S.pullRev=''; saveRev();
+      setTimeout(()=>{ pullCloud(true); }, 5000);
+      return;
+    }
     if(d.unchanged){
       // ข้อมูลบน Sheet เหมือนเดิม — ไม่ต้องแทนที่/วาดหน้าใหม่
       const now=Date.now(); localStorage.setItem(LS_T,String(now));
