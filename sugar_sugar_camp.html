@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- build: v20-mobile-layout -->
+<!-- build: v21-deleted-log -->
 <html lang="th">
 <head>
 <meta charset="UTF-8"/>
@@ -925,7 +925,13 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;max-width:1
 // T CODE (for copy)
 // ============================
 const AS_CODE = `/**
- * Sugar Sugar Camp - Google t (v20-safe-sync)
+ * Sugar Sugar Camp - Google t (v21-deleted-log)
+ *
+ * ★ v21: ถังขยะการจอง (กันการจองหายแบบไม่มีร่องรอย)
+ *   - ทุกครั้งที่ลบการจอง จะเก็บสำเนาทั้งแถวไว้ใน Sheet "DeletedLog" (สร้างอัตโนมัติ)
+ *     พร้อมเวลาที่ลบ + เครื่องที่สั่งลบ
+ *   - กู้คืน: รัน restoreDeleted('ID การจอง') ใน Editor แล้วกด ⬇ ดึงข้อมูลใน Dashboard
+ *     (หรือก๊อปแถวจาก DeletedLog คอลัมน์ A–L ไปวางท้าย Sheet "Bookings" เอง)
  *
  * ★ v20: กันการจองหาย
  *   - action "sync" (full) เปลี่ยนเป็น "รวม" — ไม่ลบแถวที่เครื่องที่ส่งมาไม่มีอีกต่อไป
@@ -1083,7 +1089,7 @@ function doGet(e) {
     } else if (act === 'spa_schedule_set' && p.data) {
       result = { ok:true, schedule: setSpaSchedule(JSON.parse(decodeURIComponent(p.data))) };
     } else {
-      result = { ok:true, msg:'Sugar Sugar Camp API ready', version:'v20-safe-sync', schema:13 };
+      result = { ok:true, msg:'Sugar Sugar Camp API ready', version:'v21-deleted-log', schema:13 };
     }
   } catch(err) {
     result = { ok:false, error:String(err) };
@@ -1105,7 +1111,7 @@ function doPost(e) {
     }
 
     if (d.action === 'sync') return corsOut({ ok:true, ...syncAll(d.bookings||[]) });
-    if (d.action === 'sync_delta') return corsOut({ ok:true, ...syncDelta(d.changed||[], d.deleted||[]) });
+    if (d.action === 'sync_delta') return corsOut({ ok:true, ...syncDelta(d.changed||[], d.deleted||[], d.client||null) });
     if (d.action === 'pull') return corsOut({ ok:true, ...pullResult_(d.rev||'') });
     if (d.action === 'request_booking') return corsOut({ ok:true, ...addBookingRequest(d.request||{}) });
     if (d.action === 'pending_requests') return corsOut({ ok:true, requests: readRequests('pending') });
@@ -1375,9 +1381,69 @@ function syncAll(bookings) {
   }
 }
 
+// ════════════════════════════════════════════════════════════
+// ★ v21: ถังขยะการจอง — Sheet "DeletedLog"
+//   คอลัมน์ A–L = แถวการจองเดิมทุกช่อง (ก๊อปกลับไป Bookings ได้ตรงๆ)
+//   M = เวลาที่ลบ · N = เครื่องที่สั่งลบ
+// ════════════════════════════════════════════════════════════
+const DEL_SHEET = 'DeletedLog';
+
+function delSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(DEL_SHEET);
+  if (!sh) {
+    sh = ss.insertSheet(DEL_SHEET);
+    sh.getRange(1,1,1,N_COLS+2).setValues([['ID','ชื่อเจ้าของ','ชื่อน้อง','เบอร์',
+      'ประเภท','หมายเลขห้อง','เช็คอิน','เช็คเอาท์','บันทึก','จำนวนน้อง',
+      'Calendar Event ID','Updated At','ลบเมื่อ','ลบจากเครื่อง']])
+      .setFontWeight('bold').setBackground('#7A2E3A').setFontColor('#FAF3E9');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function logDeleted_(row, client) {
+  try {
+    const when = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm:ss');
+    const who  = client ? [client.dev||'', client.ua||''].filter(String).join(' · ') : '';
+    const r = row.slice(0, N_COLS);
+    while (r.length < N_COLS) r.push('');
+    r[6] = fmtD(r[6]); r[7] = fmtD(r[7]); r[11] = normTs_(r[11]);
+    delSheet_().appendRow(r.concat([when, who]));
+  } catch (err) {
+    console.error('logDeleted_ failed: ' + err);
+  }
+}
+
+// กู้การจองที่ถูกลบกลับมา — รันใน Editor: restoreDeleted('ID')
+//   แล้วกด ⬇ ดึงข้อมูลจาก Sheet ใน Dashboard (สร้าง Calendar event ให้ใหม่ด้วย)
+function restoreDeleted(id) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const ds = delSheet_();
+    if (ds.getLastRow() < 2) return 'ไม่พบ ID นี้ใน DeletedLog';
+    const rows = ds.getRange(2,1,ds.getLastRow()-1,N_COLS+2).getValues();
+    let hit = null;
+    rows.forEach(function(r){ if (String(r[0]) === String(id)) hit = r; });  // เอารายการล่าสุด
+    if (!hit) return 'ไม่พบ ID นี้ใน DeletedLog';
+    if (readRaw_().some(function(r){ return String(r[0]) === String(id); }))
+      return 'การจองนี้อยู่ใน Bookings แล้ว';
+    const r = hit.slice(0, N_COLS);
+    // event เดิมถูกลบไปแล้ว — สร้างใหม่ใน Calendar
+    try { r[10] = upsertEvent_(getCal(), mapRows_([r])[0], '').eid; } catch(_) { r[10] = ''; }
+    const sh = getSheet();
+    sh.getRange(sh.getLastRow()+1,1,1,N_COLS).setValues([r]);
+    SpreadsheetApp.flush();
+    return '✅ กู้คืนแล้ว: ' + r[1] + ' / ' + r[2] + ' (' + fmtD(r[6]) + ' → ' + fmtD(r[7]) + ')';
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 // ★ v12: delta sync — รับเฉพาะรายการที่เพิ่ม/แก้ (changed) และ id ที่ลบ (deleted)
 //   แตะเฉพาะแถว/event ที่เกี่ยวข้อง — รายการเก่าที่ผ่านไปแล้วไม่ถูกอ่านซ้ำ
-function syncDelta(changed, deletedIds) {
+function syncDelta(changed, deletedIds, client) {
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
@@ -1418,6 +1484,7 @@ function syncDelta(changed, deletedIds) {
       .sort(function(a,b){ return b-a; })
       .forEach(function(i){
         const eid = String(vals[i][10]||'');
+        logDeleted_(vals[i], client);   // ★ v21: เก็บสำเนาไว้ในถังขยะก่อนลบเสมอ
         if (eid) try{ const e=calOf().getEventById(eid); if(e) e.deleteEvent(); }catch(_){}
         sh.deleteRow(i+2);
         vals.splice(i,1);
@@ -2110,7 +2177,8 @@ const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwOIG65uGYRfzE2
 // ══════════════════════════════════════════════════════
 
 const LS_B='ssc_b3',LS_U='ssc_u3',LS_T='ssc_t3',
-      LS_FP='ssc_fp3',LS_REV='ssc_rev3',LS_D='ssc_d3';
+      LS_FP='ssc_fp3',LS_REV='ssc_rev3',LS_D='ssc_d3',
+      LS_DEL='ssc_del1',LS_DEV='ssc_dev1';
 let S = {
   bookings:[], requests:[], spaRequests:[], spaApproved:[],
   tab:'today', selDate:todayKey(), calStart:todayKey(),
@@ -2152,6 +2220,21 @@ try{const f=localStorage.getItem(LS_FP);if(f)FP=JSON.parse(f);}catch(e){}
 try{const rv=localStorage.getItem(LS_REV);if(rv)S.pullRev=rv;}catch(e){}
 // กู้สถานะ dirty ข้ามการปิด/เปิดหน้า — ถ้ามีของค้างจากรอบก่อน จะ push ก่อน pull เสมอ
 try{if(localStorage.getItem(LS_D)==='1')S.dirty=true;}catch(e){}
+// ★ รายการที่ผู้ใช้ "กดลบเอง" และยังไม่ได้ส่งขึ้น Sheet — การลบบน Sheet ส่งได้เฉพาะ id ในนี้เท่านั้น
+//   (เดิมอนุมานจาก "อยู่ใน baseline แต่ไม่อยู่ในเครื่อง" → ถ้าข้อมูลในเครื่องขาดหายด้วยเหตุใดก็ตาม
+//    เช่นเปิดหลายแท็บ / localStorage เพี้ยน จะกลายเป็นสั่งลบการจองบน Sheet ทั้งที่ไม่มีใครกดลบ)
+let PENDING_DEL=[];
+try{PENDING_DEL=JSON.parse(localStorage.getItem(LS_DEL)||'[]')||[];}catch(e){PENDING_DEL=[];}
+function savePendingDel(){try{localStorage.setItem(LS_DEL,JSON.stringify(PENDING_DEL));}catch(e){}}
+// ชื่อเครื่องสั้นๆ ส่งไปพร้อมคำสั่งลบ — บันทึกใน DeletedLog ว่าลบจากเครื่องไหน
+let DEVICE_ID='';
+try{DEVICE_ID=localStorage.getItem(LS_DEV)||'';
+  if(!DEVICE_ID){DEVICE_ID='dev-'+Math.random().toString(36).slice(2,8);localStorage.setItem(LS_DEV,DEVICE_ID);}}catch(e){}
+function clientInfo(){
+  const ua=navigator.userAgent||'';
+  const kind=/iPhone/.test(ua)?'iPhone':/iPad/.test(ua)?'iPad':/Android/.test(ua)?'Android':/Mac/.test(ua)?'Mac':/Windows/.test(ua)?'Windows':'อื่นๆ';
+  return {dev:DEVICE_ID, ua:kind+(navigator.standalone?' (แอป)':'')};
+}
 
 function save(){try{localStorage.setItem(LS_B,JSON.stringify(S.bookings));}catch(e){}}
 // นับจำนวนน้องรวมจากการจองที่เข้าพักในวันที่กำหนด
@@ -2217,7 +2300,9 @@ function computeDelta(){
   if(!FP) return null;
   const changed=[],seen={};
   S.bookings.forEach(b=>{seen[b.id]=1;if(FP[b.id]!==bfp(b))changed.push(b);});
-  const deleted=Object.keys(FP).filter(id=>!seen[id]);
+  // ★ ลบเฉพาะที่ผู้ใช้กดลบเองเท่านั้น — รายการที่หายจากเครื่องเฉยๆ จะไม่ถูกลบบน Sheet
+  //   (pull รอบถัดไปจะดึงกลับมาให้เอง)
+  const deleted=PENDING_DEL.filter(id=>!seen[id]);
   return {changed,deleted};
 }
 
@@ -2238,7 +2323,8 @@ function callAppsScript(action, bookings, extraParams){
       ? { action:'sync', bookings: bookings||[] }
       : { action:'sync_delta',
           changed:(bookings&&bookings.changed)||[],
-          deleted:(bookings&&bookings.deleted)||[] };
+          deleted:(bookings&&bookings.deleted)||[],
+          client:clientInfo() };
     return fetch(S.syncUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain' },  // text/plain หลีกเลี่ยง preflight
@@ -2339,6 +2425,7 @@ async function pushOnce(){
   sentChanged.forEach(b=>{FP[b.id]=bfp(b);});
   sentDeleted.forEach(id=>{delete FP[id];});
   saveFP();
+  if(sentDeleted.length){ PENDING_DEL=PENDING_DEL.filter(id=>!sentDeleted.includes(id)); savePendingDel(); }
   return d;
 }
 
@@ -2466,6 +2553,7 @@ async function pullCloud(silent){
       // Sheet ว่าง แต่เครื่องนี้มีข้อมูล → ไม่ทับ (และไม่แตะ baseline/rev)
     } else {
       S.bookings=incoming; S.dirty=false; saveDirty(); save();
+      PENDING_DEL=[]; savePendingDel();   // ข้อมูลในเครื่อง = Sheet แล้ว ไม่มีคำสั่งลบค้าง
       // ข้อมูลในเครื่อง = ข้อมูลบน Sheet แล้ว → ตั้ง baseline + จำ rev ไว้ให้รอบหน้าเช็คไว
       setBaseline(incoming);
       if(d.rev){ S.pullRev=d.rev; saveRev(); }
@@ -4425,7 +4513,11 @@ function confirmDel(id){
     </div>
   </div>`);
 }
-function doDel(id){ S.bookings=S.bookings.filter(b=>b.id!==id); save(); closeModal(); autoSync(); render(); }
+function doDel(id){
+  S.bookings=S.bookings.filter(b=>b.id!==id); save();
+  if(!PENDING_DEL.includes(id)){ PENDING_DEL.push(id); savePendingDel(); }  // ★ ลบโดยตั้งใจ — ส่งคำสั่งลบได้
+  closeModal(); autoSync(); render();
+}
 
 // ============================
 // SETTINGS
@@ -5125,7 +5217,7 @@ function flushOnExit(){
       const delta=computeDelta();
       if(!delta.changed.length && !delta.deleted.length) return;
       const blob=new Blob(
-        [JSON.stringify({action:'sync_delta', changed:delta.changed, deleted:delta.deleted})],
+        [JSON.stringify({action:'sync_delta', changed:delta.changed, deleted:delta.deleted, client:clientInfo()})],
         {type:'text/plain'}
       );
       const sent=navigator.sendBeacon(S.syncUrl, blob);
