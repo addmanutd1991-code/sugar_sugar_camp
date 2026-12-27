@@ -1016,12 +1016,13 @@ const SHEET_NAME    = 'Bookings';
 const TZ            = 'Asia/Bangkok';
 const N_COLS        = 12;
 
-// ป้ายชื่อกรง Standard — เลข roomNumber: 1..25 = STD-01..25 · 26..60 = สำรอง-01..35 · 61, 62 = STD-26, STD-27
+// ป้ายชื่อกรง Standard — เลข roomNumber: 1..25 = STD-01..25 · 26..60 = สำรอง-01..35 · 61, 62 = STD-26, STD-27 · 63..67 = สำรอง-36..40
 // กรง Standard Plus = เลข 4-9, 14, 15, 21-23 (ป้าย PLUS-xx)
 const PLUS_RNS_ = [4,5,6,7,8,9,14,15,21,22,23];
 function stdLabel_(rn) {
   rn = Number(rn)||1;
   if (rn >= 26 && rn <= 60) return 'สำรอง-' + String(rn-25).padStart(2,'0');
+  if (rn >= 63 && rn <= 67) return 'สำรอง-' + String(rn-27).padStart(2,'0');
   return (PLUS_RNS_.indexOf(rn) >= 0 ? 'PLUS-' : 'STD-') + String(rn > 60 ? rn-35 : rn).padStart(2,'0');
 }
 
@@ -2151,7 +2152,7 @@ const onDate = (bs,s) => bs.filter(b=>isBooked(s,b.checkIn,b.checkOut));
 const isAvail = (bs,rt,rn,ci,co,ex) => !bs.some(b=>b.id!==ex&&b.roomType===rt&&b.roomNumber===rn&&!(co<=b.checkIn||ci>=b.checkOut));
 const roomOf = (bs,rt,rn,s) => bs.find(b=>b.roomType===rt&&b.roomNumber===rn&&isBooked(s,b.checkIn,b.checkOut));
 // ดัชนีการจองแยกตามกรง — สร้างครั้งเดียวต่อการวาด 1 รอบ แล้วค้นเฉพาะการจองของกรงนั้น
-// (เดิม roomOf ไล่ทุกการจองใหม่ทุกช่อง: ปฏิทิน 14 วัน × ~67 กรง × 3 รอบ ต่อการวาด 1 ครั้ง)
+// (เดิม roomOf ไล่ทุกการจองใหม่ทุกช่อง: ปฏิทิน 14 วัน × ~72 กรง × 3 รอบ ต่อการวาด 1 ครั้ง)
 const roomIndex = bs => { const m=new Map();
   for(const b of bs){ const k=b.roomType+'|'+b.roomNumber; let a=m.get(k); if(!a)m.set(k,a=[]); a.push(b); }
   return m; };
@@ -2243,21 +2244,21 @@ function countGlidersOnDate(dateStr){
     .reduce((sum,b) => sum + (parseInt(b.gliderCount)||1), 0);
 }
 const MAIN_CAGES=27;   // จำนวนกรงหลัก Standard (กรง Stainless + มีกล้องดูน้อง)
-const BACKUP_CAGES=35; // จำนวนกรงสำรอง — ไม่ใช่กรง Stainless และไม่มีกล้องไว้ดูน้อง
+const BACKUP_CAGES=40; // จำนวนกรงสำรอง — ไม่ใช่กรง Stainless และไม่มีกล้องไว้ดูน้อง
 const GS_CAGES=5;      // จำนวนกรง Grand Suite
 // เลข roomNumber ที่บันทึกใน Sheet (ห้ามเปลี่ยน เพื่อไม่ให้การจองเดิมย้ายกรง):
 //   กรงหลัก STD-01..25 = 1..25 · กรงสำรอง สำรอง-01..35 = 26..60
-//   กรงหลักที่เพิ่มทีหลัง (STD-26, STD-27, ...) = 61, 62, ... (ต่อท้ายกรงสำรอง)
-const LEGACY_MAIN=25;
-const BACKUP_FIRST=LEGACY_MAIN+1, BACKUP_LAST=LEGACY_MAIN+BACKUP_CAGES;
-const MAIN_RNS=Array.from({length:MAIN_CAGES},(_,i)=>i<LEGACY_MAIN?i+1:BACKUP_LAST+1+(i-LEGACY_MAIN));
-const BACKUP_RNS=Array.from({length:BACKUP_CAGES},(_,i)=>BACKUP_FIRST+i);
+//   กรงหลักที่เพิ่มทีหลัง STD-26, STD-27 = 61, 62 · กรงสำรองที่เพิ่มทีหลัง สำรอง-36..40 = 63..67
+//   ถ้าเพิ่มกรงอีก ให้ต่อเลขใหม่ท้ายสุด (68, 69, ...) และแก้ stdLabel_ ใน Apps Script ให้ตรงกัน
+const rnRange=(a,b)=>Array.from({length:b-a+1},(_,i)=>a+i);
+const MAIN_RNS=[...rnRange(1,25),...rnRange(61,62)];     // ต้องมีครบ MAIN_CAGES ตัว
+const BACKUP_RNS=[...rnRange(26,60),...rnRange(63,67)];  // ต้องมีครบ BACKUP_CAGES ตัว
 const STD_RNS=MAIN_RNS.concat(BACKUP_RNS);
 function totalStd(){return MAIN_CAGES+BACKUP_CAGES;}
 function totalRooms(){return totalStd()+GS_CAGES;}
-function isBackup(rn){rn=Number(rn);return rn>=BACKUP_FIRST&&rn<=BACKUP_LAST;}
-function mainNo(rn){rn=Number(rn)||1;return rn>BACKUP_LAST?rn-BACKUP_CAGES:rn;}  // เลขกรงหลักที่แสดง
-function backupNo(rn){return (Number(rn)||1)-LEGACY_MAIN;}                       // เลขกรงสำรองที่แสดง
+function isBackup(rn){return BACKUP_RNS.includes(Number(rn));}
+function mainNo(rn){rn=Number(rn)||1;return MAIN_RNS.indexOf(rn)+1||rn;}  // เลขกรงหลักที่แสดง
+function backupNo(rn){return BACKUP_RNS.indexOf(Number(rn))+1;}                  // เลขกรงสำรองที่แสดง
 function stdOrder(rn){return STD_RNS.indexOf(Number(rn));}                       // ลำดับแสดงผล
 function stdLabel(rn){rn=Number(rn)||1;return isBackup(rn)?'สำรอง-'+pad(backupNo(rn)):(isPlus(rn)?'PLUS-':'STD-')+pad(mainNo(rn));}
 // กรง Standard Plus (กรงหลักที่กว้างกว่า) — เลข roomNumber ตรงกับเลขกรงหลัก

@@ -90,12 +90,13 @@ const SHEET_NAME    = 'Bookings';
 const TZ            = 'Asia/Bangkok';
 const N_COLS        = 12;
 
-// ป้ายชื่อกรง Standard — เลข roomNumber: 1..25 = STD-01..25 · 26..60 = สำรอง-01..35 · 61, 62 = STD-26, STD-27
+// ป้ายชื่อกรง Standard — เลข roomNumber: 1..25 = STD-01..25 · 26..60 = สำรอง-01..35 · 61, 62 = STD-26, STD-27 · 63..67 = สำรอง-36..40
 // กรง Standard Plus = เลข 4-9, 14, 15, 21-23 (ป้าย PLUS-xx)
 const PLUS_RNS_ = [4,5,6,7,8,9,14,15,21,22,23];
 function stdLabel_(rn) {
   rn = Number(rn)||1;
   if (rn >= 26 && rn <= 60) return 'สำรอง-' + String(rn-25).padStart(2,'0');
+  if (rn >= 63 && rn <= 67) return 'สำรอง-' + String(rn-27).padStart(2,'0');
   return (PLUS_RNS_.indexOf(rn) >= 0 ? 'PLUS-' : 'STD-') + String(rn > 60 ? rn-35 : rn).padStart(2,'0');
 }
 
