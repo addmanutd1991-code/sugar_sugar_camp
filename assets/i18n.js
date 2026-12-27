@@ -407,7 +407,7 @@ add({
   'ห้องว่าง':'Vacant',
   'มีน้องเข้าพัก':'Occupied',
   'แตะห้อง · ดูรายละเอียด / จอง':'Tap a room · details / book',
-  'กรงสำรอง 35 กรง':'35 backup cages',
+  'กรงสำรอง 40 กรง':'40 backup cages',
   'กรงสำรองที่มีน้องเข้าพัก':'Occupied backup cages',
   '▲ ซ่อนกรงสำรองที่ว่าง':'▲ Hide vacant backup cages',
   '▲ ซ่อนกรงสำรอง':'▲ Hide backup cages',
